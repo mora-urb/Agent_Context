@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tracing::{info, error, warn};
+use tracing::{error, info};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheConfigDoc {
@@ -32,7 +32,53 @@ pub struct UserDoc {
     pub created_at: u64,
 }
 
+/// Regla por extensión de archivo (css, js, html, png...).
+/// Permite override de TTL y declarar si el tipo es cacheable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileRule {
+    /// Sin punto: "css", "js", "png", "html", "json".
+    pub extension: String,
+    pub ttl_seconds: u64,
+    pub cacheable: bool,
+}
+
+/// Modos de autenticación soportados para una ruta.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AuthMode {
+    #[default]
+    None,
+    /// Requiere encabezado `x-api-key`.
+    ApiKey,
+    /// Requiere sesión de usuario/contraseña (cookie o `x-session-token`).
+    UserPassword,
+}
+
+/// Configuración de una ruta dentro de un dominio.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteConfigDoc {
+    pub domain: String,
+    pub pattern: String,
+    pub origin_base_url: String,
+    pub cache_max_size_bytes: u64,
+    pub cache_policy: String,
+    #[serde(default)]
+    pub default_ttl_seconds: Option<u64>,
+    #[serde(default)]
+    pub file_rules: Vec<FileRule>,
+    #[serde(default)]
+    pub auth_mode: AuthMode,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
 pub struct FirestoreClient {
+    #[allow(dead_code)]
     project_id: String,
     db: Option<firestore::FirestoreDb>,
 }
@@ -102,6 +148,27 @@ impl FirestoreClient {
         doc.ok_or_else(|| "API key no encontrada".to_string())
     }
 
+    /// Carga todas las rutas configuradas para un dominio.
+    /// El RouteResolver es quien decide cuál aplica al path concreto.
+    pub async fn list_routes_for_domain(
+        &self,
+        domain: &str,
+    ) -> Result<Vec<RouteConfigDoc>, String> {
+        let db = self.db.as_ref().ok_or("Firestore no disponible")?;
+
+        let docs: Vec<RouteConfigDoc> = db
+            .fluent()
+            .select()
+            .from("routes")
+            .filter(|q| q.for_all([q.field("domain").eq(domain), q.field("enabled").eq(true)]))
+            .obj()
+            .query()
+            .await
+            .map_err(|e| format!("Error listando routes para {}: {}", domain, e))?;
+
+        Ok(docs)
+    }
+
     pub fn is_connected(&self) -> bool {
         self.db.is_some()
     }
@@ -155,7 +222,52 @@ mod tests {
     }
 
     #[test]
-    fn test_cache_config_default_policy() {
+    fn test_route_config_camel_case_serialization() {
+        let json = r#"{
+            "domain": "example.com",
+            "pattern": "/assets/*",
+            "originBaseUrl": "https://origin.example.com",
+            "cacheMaxSizeBytes": 1048576,
+            "cachePolicy": "LRU",
+            "defaultTtlSeconds": 600,
+            "fileRules": [
+                { "extension": "css", "ttl_seconds": 3600, "cacheable": true }
+            ],
+            "authMode": "API_KEY",
+            "enabled": true
+        }"#;
+        let parsed: RouteConfigDoc = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.domain, "example.com");
+        assert_eq!(parsed.pattern, "/assets/*");
+        assert_eq!(parsed.cache_max_size_bytes, 1048576);
+        assert_eq!(parsed.auth_mode, AuthMode::ApiKey);
+        assert_eq!(parsed.file_rules.len(), 1);
+        assert_eq!(parsed.file_rules[0].extension, "css");
+    }
+
+    #[test]
+    fn test_auth_mode_default_is_none() {
+        let json = r#"{
+            "domain": "x.com",
+            "pattern": "/*",
+            "originBaseUrl": "https://x.com",
+            "cacheMaxSizeBytes": 100,
+            "cachePolicy": "LRU"
+        }"#;
+        let parsed: RouteConfigDoc = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.auth_mode, AuthMode::None);
+        assert!(parsed.enabled, "enabled default debe ser true");
+    }
+
+    #[test]
+    fn test_auth_mode_user_password() {
+        let json = r#""USER_PASSWORD""#;
+        let parsed: AuthMode = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed, AuthMode::UserPassword);
+    }
+
+    #[test]
+    fn test_cache_config_default_policy_valid() {
         let config = CacheConfigDoc {
             max_size_bytes: 104857600,
             ttl_seconds: 3600,
@@ -163,20 +275,5 @@ mod tests {
         };
         let valid = ["LRU", "LFU", "FIFO", "MRU", "RANDOM"];
         assert!(valid.contains(&config.policy.as_str()));
-    }
-
-    #[test]
-    fn test_domain_config_optional_fields() {
-        let config = DomainConfigDoc {
-            owner_uid: "user".to_string(),
-            verified: false,
-            zone: "us-central1".to_string(),
-            cache_policy: None,
-            cache_ttl: None,
-            max_size_bytes: None,
-        };
-        assert!(config.cache_policy.is_none());
-        assert!(config.cache_ttl.is_none());
-        assert!(config.max_size_bytes.is_none());
     }
 }

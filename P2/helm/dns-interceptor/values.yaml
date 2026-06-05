@@ -6,7 +6,9 @@ image:
   pullPolicy: Never  # usa imagen local de minikube
 
 service:
+  type: Nodeport
   port: 53
+  nodePort: 32647
   protocol: UDP
 
 config:

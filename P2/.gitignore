@@ -29,3 +29,5 @@ dns-interceptor/geoip/*.mmdb
 
 #IP DB
 dns-interceptor/geoip/*.mmdb
+
+firebase-key.json

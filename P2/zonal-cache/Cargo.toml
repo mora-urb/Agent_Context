@@ -7,6 +7,10 @@ edition = "2021"
 name = "zonal-cache"
 path = "src/main.rs"
 
+[lib]
+name = "zonal_cache"
+path = "src/lib.rs"
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 hyper = { version = "1", features = ["full"] }
@@ -30,6 +34,10 @@ firestore = "0.44"
 rand = "0.8"
 dashmap = "6"
 chrono = { version = "0.4", features = ["serde"] }
+globset = "0.4"
+url = "2"
 
 [dev-dependencies]
 tokio-test = "0.4"
+mockito = "1.5"
+tempfile = "3"

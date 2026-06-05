@@ -14,4 +14,5 @@ spec:
     - port: 53
       targetPort: 53
       protocol: UDP
-  type: ClusterIP
+      nodePort: {{ .Values.service.nodePort }}
+  type: NodePort
